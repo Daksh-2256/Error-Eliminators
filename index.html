@@ -1,0 +1,606 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>CTAS — Coastal Threat Alert System (charts only)</title>
+
+  <!-- Tailwind -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- React (UMD) -->
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+
+  <!-- MapLibre GL -->
+  <link href="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.css" rel="stylesheet" />
+  <script src="https://unpkg.com/maplibre-gl@3.6.2/dist/maplibre-gl.js"></script>
+
+  <!-- Chart.js -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+
+  <style>
+    html, body, #root { height: 100%; }
+    body {
+      background: linear-gradient(135deg, #a1c4fd 0%, #c2e9fb 100%);
+      font-family: 'Arial', sans-serif;
+      background-size: cover;
+      overflow-x: hidden;
+      color: #333;
+    }
+
+    .input { width:100%; border:1px solid #e6e7eb; border-radius:12px; padding:8px 10px; }
+    .btn { padding:8px 12px; border-radius:12px; border:1px solid #e6e7eb; background:white; box-shadow:0 1px 2px rgba(0,0,0,0.03); cursor:pointer; }
+    .btn-primary { padding:8px 12px; border-radius:12px; background:#2563eb; color:white; cursor:pointer; }
+    .chip { display:inline-flex; align-items:center; gap:6px; padding:4px 8px; border-radius:999px; font-size:12px; }
+    .chip-danger { background:#fee2e2; color:#991b1b; }
+    .chip-warn { background:#fff7ed; color:#92400e; }
+    .card { background:white; border-radius:14px; padding:12px; box-shadow:0 6px 24px rgba(2,6,23,0.06); }
+    .card:hover {
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.1);
+      transition: box-shadow 0.3s ease;
+    }
+
+    .bg-ocean {
+      background: linear-gradient(135deg, #00b4d8 0%, #0077b6 100%);
+    }
+
+    .shadow-lg-custom {
+      box-shadow: 0px 12px 40px rgba(0, 0, 0, 0.15);
+    }
+
+    /* For active and hover states */
+    .card:hover {
+      transform: translateY(-5px);
+      transition: all 0.3s ease-in-out;
+    }
+
+    .chip-danger:hover {
+      background-color: #fda4a4;
+      color: #c61f1f;
+    }
+
+    .chip-warn:hover {
+      background-color: #ffecb3;
+      color: #d57a2b;
+    }
+
+    .btn:hover {
+      background-color: #1d4ed8;
+      color: white;
+      transform: translateY(-2px);
+      transition: background-color 0.3s, transform 0.3s;
+    }
+
+    .btn-primary:hover {
+      background-color: #1d4ed8;
+      transform: translateY(-2px);
+      transition: background-color 0.3s, transform 0.3s;
+    }
+
+    .input:focus {
+      border-color: #2563eb;
+      box-shadow: 0 0 0 2px rgba(38, 135, 255, 0.3);
+    }
+
+    .shadow-lg-custom {
+      box-shadow: 0px 12px 40px rgba(0, 0, 0, 0.15);
+    }
+
+    .header-animation {
+      animation: headerMove 4s ease-in-out infinite;
+    }
+
+    @keyframes headerMove {
+      0% {
+        transform: translateY(0);
+      }
+      50% {
+        transform: translateY(-8px);
+      }
+      100% {
+        transform: translateY(0);
+      }
+    }
+
+    /* Styling for chart titles and other components */
+    .chart-title {
+      font-weight: bold;
+      font-size: 1.2rem;
+      color: #1e3a8a;
+    }
+
+    .chip-warning {
+      background-color: rgba(253, 230, 138, 0.3);
+      color: #f59e0b;
+    }
+
+    .chip-severe {
+      background-color: rgba(248, 113, 113, 0.3);
+      color: #dc2626;
+    }
+
+    /* Small tweaks for fonts */
+    .text-lg-custom {
+      font-size: 1.2rem;
+    }
+
+    .text-xl-custom {
+      font-size: 1.5rem;
+    }
+
+    /* Sticky footer for better scrolling */
+    footer {
+      position: fixed;
+      bottom: 0;
+      width: 100%;
+      background: rgba(0, 0, 0, 0.9);
+      color: white;
+      text-align: center;
+      padding: 12px 0;
+    }
+
+    footer p {
+      font-size: 0.8rem;
+    }
+
+    .map-container {
+      height: 500px;
+      margin-top: 20px;
+      border-radius: 10px;
+      overflow: hidden;
+      box-shadow: 0px 8px 24px rgba(0, 0, 0, 0.08);
+    }
+
+    /* Additional animation for dynamic sections */
+    .fadeInSection {
+      opacity: 0;
+      animation: fadeIn 2s ease-in forwards;
+    }
+
+    @keyframes fadeIn {
+      0% {
+        opacity: 0;
+      }
+      100% {
+        opacity: 1;
+      }
+    }
+  </style>
+</head>
+<body class="bg-slate-50">
+  <div id="root"></div>
+
+  <script>
+  (function() {
+    const { useState, useEffect, useRef, useMemo } = React;
+    const Chart = window.Chart;
+
+    // Storage & pubsub
+    const StoreKeys = { SENSOR_DATA: 'ctas.sensor_data', ALERTS: 'ctas.alerts' };
+    const listeners = new Set();
+    function notifyAll(){ listeners.forEach(fn=>fn()); }
+    function onChange(fn){ listeners.add(fn); return ()=>listeners.delete(fn); }
+    function read(key, fallback){ try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : fallback; } catch(e){ return fallback; } }
+    function write(key, value){ localStorage.setItem(key, JSON.stringify(value)); notifyAll(); }
+
+    function uuid(){ return Math.random().toString(36).slice(2)+Date.now().toString(36); }
+
+    function detectAnomalies({ tide, wind, pollution }){
+      const alerts = [];
+      if (tide > 4.5) alerts.push('High tide detected');
+      if (wind > 100) alerts.push('Cyclone risk detected');
+      if (pollution > 75) alerts.push('Algal bloom risk detected');
+      return alerts;
+    }
+
+    function saveSensor(data){ const all = read(StoreKeys.SENSOR_DATA, []); all.push(data); write(StoreKeys.SENSOR_DATA, all); }
+    function getSensors(limit=500){ return read(StoreKeys.SENSOR_DATA, []).slice(-limit); }
+    function saveAlert(alert){
+      const all = read(StoreKeys.ALERTS, []);
+      all.push(alert);
+      write(StoreKeys.ALERTS, all);
+      // optional browser notification
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted'){
+        try { new Notification('CTAS Alert', { body: `${alert.level} — ${alert.location}: ${alert.messages.join(', ')}` }); } catch(e) {}
+      }
+    }
+    function getAlerts(limit=200){ return read(StoreKeys.ALERTS, []).slice(-limit).reverse(); }
+
+    function ingestReading({ location, coords, tide, wind, pollution }){
+      const payload = { id: uuid(), location, coords, tide, wind, pollution, timestamp: new Date().toISOString() };
+      saveSensor(payload);
+      const findings = detectAnomalies(payload);
+      if (findings.length){
+        const level = findings.length >= 2 ? 'Severe' : 'Warning';
+        saveAlert({ id: uuid(), location, coords, level, messages: findings, timestamp: payload.timestamp });
+      }
+      return { ok:true };
+    }
+
+    // seed demo data so charts show immediately
+    (function seedDemo(){
+      const cur = read(StoreKeys.SENSOR_DATA, []);
+      if (cur.length === 0){
+        const baseSpots = [
+          { name:'Veraval', coords:[70.37,20.96] },
+          { name:'Diu', coords:[70.99,20.71] },
+          { name:'Porbandar', coords:[69.61,21.64] },
+          { name:'Dwarka', coords:[68.97,22.24] }
+        ];
+        const now = Date.now();
+        for (let i=0;i<18;i++){
+          const s = baseSpots[i % baseSpots.length];
+          const tide = +(3 + Math.random()*3).toFixed(2);
+          const wind = +(60 + Math.random()*80).toFixed(1);
+          const pollution = +(20 + Math.random()*90).toFixed(0);
+          const ts = new Date(now - (18-i)*1000*30).toISOString();
+          cur.push({ id: uuid(), location: s.name, coords: s.coords, tide, wind, pollution, timestamp: ts });
+        }
+        write(StoreKeys.SENSOR_DATA, cur);
+      }
+    })();
+
+    // subscribe hook
+    function useStore(){
+      const [, setVer] = useState(0);
+      useEffect(()=> onChange(()=> setVer(v=>v+1)), []);
+      return { sensors: getSensors(1000), alerts: getAlerts(200) };
+    }
+
+    // Header
+    function Header(){
+      return React.createElement('header', { className: 'w-full bg-blue-600 text-white p-4 shadow header-animation' },
+        React.createElement('div', { className: 'max-w-6xl mx-auto flex items-center justify-between' },
+          React.createElement('h1', { className: 'text-xl md:text-2xl font-bold' }, '🌊 Coastal Threat Alert System (CTAS)'),
+          React.createElement('div', { className: 'text-sm opacity-90' }, new Date().toLocaleString())
+        )
+      );
+    }
+
+    // Alerts panel
+    function AlertsPanel({ alerts }){
+      return React.createElement('div', { className: 'card h-[360px] overflow-auto fadeInSection' },
+        React.createElement('h3', { className: 'font-semibold mb-2' }, 'Recent alerts'),
+        alerts.length === 0
+          ? React.createElement('div', { className: 'text-slate-400 text-sm' }, 'No alerts yet')
+          : React.createElement('ul', { className: 'space-y-3' }, alerts.map(a =>
+              React.createElement('li', { key: a.id, className: 'border border-slate-200 rounded-xl p-3 bg-white' },
+                React.createElement('div', { className: 'flex items-center justify-between' },
+                  React.createElement('div', { className: 'font-medium' }, a.location),
+                  React.createElement('span', { className: a.level === 'Severe' ? 'chip chip-danger' : 'chip chip-warn' }, a.level)
+                ),
+                React.createElement('div', { className: 'text-xs text-slate-500 mt-1' }, new Date(a.timestamp).toLocaleString()),
+                React.createElement('div', { className: 'text-sm mt-1' }, a.messages.join(', '))
+              )
+            ))
+      );
+    }
+
+    // Chart components (Chart.js)
+    function TideChart({ readings, lastN = 18, filter = 'All' }) {
+      const canvasRef = useRef(null);
+      const chartRef = useRef(null);
+
+      useEffect(() => {
+        if (!canvasRef.current || !Chart) return;
+        const filtered = (filter === 'All' ? readings : readings.filter(r => r.location === filter)).slice(-lastN);
+        const labels = filtered.map(r => new Date(r.timestamp).toLocaleTimeString());
+        const data = filtered.map(r => Number(r.tide));
+        const ctx = canvasRef.current.getContext('2d');
+
+        if (chartRef.current) chartRef.current.destroy();
+        chartRef.current = new Chart(ctx, {
+          type: 'line',
+          data: {
+            labels,
+            datasets: [{
+              label: 'Tide (m)',
+              data,
+              borderColor: '#3b82f6',
+              backgroundColor: 'rgba(59,130,246,0.12)',
+              fill: true,
+              tension: 0.25,
+              pointRadius: 3
+            }]
+          },
+          options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend:{display:false}, tooltip:{mode:'index'} },
+            scales: { x: { display: true }, y: { display: true, title: { display:true, text:'meters' } } }
+          }
+        });
+
+        return () => chartRef.current && chartRef.current.destroy();
+      }, [readings, lastN, filter]);
+
+      function exportPNG(){
+        if (chartRef.current){
+          const url = chartRef.current.toBase64Image();
+          const a = document.createElement('a'); a.href = url; a.download = 'tide-chart.png'; a.click();
+        }
+      }
+
+      return React.createElement('div', { className: 'card p-4' },
+        React.createElement('div', { className: 'flex items-center justify-between mb-2' },
+          React.createElement('h4', { className: 'font-semibold' }, 'Tide over time'),
+          React.createElement('div', null, React.createElement('button', { className:'btn mr-2', onClick: exportPNG }, 'Export PNG'))
+        ),
+        React.createElement('div', { style: { height: 260 } }, React.createElement('canvas', { ref: canvasRef }))
+      );
+    }
+
+    function WindChart({ readings, filter = 'All' }) {
+      const canvasRef = useRef(null);
+      const chartRef = useRef(null);
+
+      useEffect(() => {
+        if (!canvasRef.current || !Chart) return;
+        const grouped = {};
+        readings.forEach(r => grouped[r.location] = r);
+        const latest = Object.values(grouped).filter(r => filter === 'All' ? true : r.location === filter);
+        const labels = latest.map(r => r.location);
+        const data = latest.map(r => Number(r.wind));
+        const colors = labels.map((_, i) => ["#10b981","#3b82f6","#f59e0b","#f43f5e","#8b5cf6"][i % 5]);
+
+        const ctx = canvasRef.current.getContext('2d');
+        if (chartRef.current) chartRef.current.destroy();
+        chartRef.current = new Chart(ctx, {
+          type: 'bar',
+          data: {
+            labels,
+            datasets: [{ label: 'Wind (km/h)', data, backgroundColor: colors }]
+          },
+          options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+        });
+
+        return () => chartRef.current && chartRef.current.destroy();
+      }, [readings, filter]);
+
+      function exportPNG(){ if (chartRef.current){ const url = chartRef.current.toBase64Image(); const a = document.createElement('a'); a.href = url; a.download = 'wind-chart.png'; a.click(); } }
+
+      return React.createElement('div', { className: 'card p-4' },
+        React.createElement('div', { className: 'flex items-center justify-between mb-2' },
+          React.createElement('h4', { className: 'font-semibold' }, 'Wind comparison'),
+          React.createElement('div', null, React.createElement('button', { className:'btn mr-2', onClick: exportPNG }, 'Export PNG'))
+        ),
+        React.createElement('div', { style: { height: 220 } }, React.createElement('canvas', { ref: canvasRef }))
+      );
+    }
+
+    function PollutionChart({ readings, filter = 'All' }) {
+      const canvasRef = useRef(null);
+      const chartRef = useRef(null);
+
+      useEffect(() => {
+        if (!canvasRef.current || !Chart) return;
+        const grouped = {};
+        readings.forEach(r => grouped[r.location] = r);
+        const latest = Object.values(grouped).filter(r => filter === 'All' ? true : r.location === filter);
+        const labels = latest.map(r => r.location);
+        const data = latest.map(r => Number(r.pollution));
+        const colors = labels.map((_, i) => ["#8b5cf6","#3b82f6","#10b981","#f59e0b","#f43f5e"][i % 5]);
+
+        const ctx = canvasRef.current.getContext('2d');
+        if (chartRef.current) chartRef.current.destroy();
+        chartRef.current = new Chart(ctx, {
+          type: 'pie',
+          data: { labels, datasets: [{ data, backgroundColor: colors }] },
+          options: { responsive: true, maintainAspectRatio: false }
+        });
+
+        return () => chartRef.current && chartRef.current.destroy();
+      }, [readings, filter]);
+
+      function exportPNG(){ if (chartRef.current){ const url = chartRef.current.toBase64Image(); const a = document.createElement('a'); a.href = url; a.download = 'pollution-chart.png'; a.click(); } }
+
+      return React.createElement('div', { className: 'card p-4' },
+        React.createElement('div', { className: 'flex items-center justify-between mb-2' },
+          React.createElement('h4', { className: 'font-semibold' }, 'Pollution distribution (latest)'),
+          React.createElement('div', null, React.createElement('button', { className:'btn mr-2', onClick: exportPNG }, 'Export PNG'))
+        ),
+        React.createElement('div', { style: { height: 220 } }, React.createElement('canvas', { ref: canvasRef }))
+      );
+    }
+
+    // Charts panel (controls only, no CSV or Reset)
+    function ChartsPanel({ sensors }){
+      const [filter, setFilter] = useState('All');
+      const [lastN, setLastN] = useState(18);
+      const locations = useMemo(()=> Array.from(new Set(sensors.map(r=>r.location))), [sensors]);
+
+      return React.createElement('div', { className: 'space-y-4' },
+        React.createElement('div', { className: 'flex items-center gap-3' },
+          React.createElement('div', null,
+            React.createElement('label', { className: 'text-xs text-slate-600' }, 'Location filter'),
+            React.createElement('select', { className: 'input mt-1', value: filter, onChange: e=>setFilter(e.target.value) },
+              React.createElement('option', { value: 'All' }, 'All locations'),
+              locations.map(loc => React.createElement('option', { key:loc, value:loc }, loc))
+            )
+          ),
+          React.createElement('div', null,
+            React.createElement('label', { className: 'text-xs text-slate-600' }, 'Last readings'),
+            React.createElement('input', { className: 'input mt-1', type:'range', min:6, max:60, value:lastN, onChange:e=>setLastN(Number(e.target.value)) })
+          ),
+          React.createElement('div', { className: 'text-sm text-slate-500' }, `${lastN} readings`)
+        ),
+
+        React.createElement('div', { className: 'grid grid-cols-1 md:grid-cols-2 gap-4' },
+          React.createElement(TideChart, { readings: sensors, lastN, filter }),
+          React.createElement(WindChart, { readings: sensors, filter })
+        ),
+
+        React.createElement('div', null, React.createElement(PollutionChart, { readings: sensors, filter }))
+      );
+    }
+
+    // MapView (unchanged functionality)
+    function MapView({ sensors, alerts }){
+      const containerRef = useRef(null);
+      const mapRef = useRef(null);
+
+      useEffect(()=>{
+        if (!containerRef.current) return;
+        const map = new maplibregl.Map({
+          container: containerRef.current,
+          style: "https://demotiles.maplibre.org/style.json",
+          center: [70.37, 20.96],
+          zoom: 5
+        });
+        map.addControl(new maplibregl.NavigationControl(), 'top-right');
+        mapRef.current = map;
+        return ()=> map.remove();
+      }, []);
+
+      useEffect(()=>{
+        const map = mapRef.current; if(!map) return;
+        (map.__markers||[]).forEach(m=>m.remove());
+        const markers = [];
+        sensors.slice(-200).forEach(s => {
+          if (!s.coords) return;
+          const el = document.createElement('div');
+          el.className = 'w-3 h-3 bg-blue-600 rounded-full border-2 border-white shadow';
+          const m = new maplibregl.Marker(el).setLngLat(s.coords).setPopup(new maplibregl.Popup().setHTML(`
+            <div style="font-family: ui-sans-serif, system-ui">
+              <div style="font-weight:600">${s.location}</div>
+              <div style="font-size:12px;color:#64748b">${new Date(s.timestamp).toLocaleString()}</div>
+              <div style="font-size:12px;margin-top:4px">Tide: ${s.tide} m<br/>Wind: ${s.wind} km/h<br/>Pollution: ${s.pollution}</div>
+            </div>
+          `));
+          m.addTo(map); markers.push(m);
+        });
+
+        alerts.forEach(a => {
+          if (!a.coords) return;
+          const el = document.createElement('div');
+          el.className = a.level === 'Severe' ? 'px-2 py-1 bg-red-600 text-white rounded shadow text-xs' : 'px-2 py-1 bg-amber-500 text-white rounded shadow text-xs';
+          el.textContent = '⚠ ' + a.level;
+          const m = new maplibregl.Marker({ element: el }).setLngLat(a.coords).setPopup(new maplibregl.Popup().setHTML(`
+            <div style="font-family: ui-sans-serif, system-ui">
+              <div style="font-weight:600">${a.location}</div>
+              <div style="font-size:12px;color:#64748b">${new Date(a.timestamp).toLocaleString()}</div>
+              <div style="font-size:12px;margin-top:4px">${a.messages.join(', ')}</div>
+            </div>
+          `));
+          m.addTo(map); markers.push(m);
+        });
+
+        map.__markers = markers;
+      }, [sensors, alerts]);
+
+      return React.createElement('div', { className: 'w-full h-[360px] rounded-2xl overflow-hidden shadow' , ref: containerRef });
+    }
+
+    // Sensor input form
+    function SensorForm(){
+      const [location, setLocation] = useState('Veraval');
+      const [lat, setLat] = useState(20.9);
+      const [lng, setLng] = useState(70.35);
+      const [tide, setTide] = useState(4.2);
+      const [wind, setWind] = useState(80);
+      const [pollution, setPollution] = useState(40);
+
+      function submit(e){
+        e && e.preventDefault();
+        ingestReading({ location, coords:[lng,lat], tide:+tide, wind:+wind, pollution:+pollution });
+      }
+
+      return React.createElement('form', { onSubmit: submit, className: 'card grid grid-cols-2 md:grid-cols-6 gap-3 items-end' },
+        React.createElement('div', { className:'col-span-2 md:col-span-2' },
+          React.createElement('label', { className:'text-xs text-slate-500' }, 'Location'),
+          React.createElement('input', { className:'input mt-1', value:location, onChange:e=>setLocation(e.target.value) })
+        ),
+        React.createElement('div', null,
+          React.createElement('label', { className:'text-xs text-slate-500' }, 'Latitude'),
+          React.createElement('input', { className:'input mt-1', type:'number', step:'0.0001', value:lat, onChange:e=>setLat(e.target.value) })
+        ),
+        React.createElement('div', null,
+          React.createElement('label', { className:'text-xs text-slate-500' }, 'Longitude'),
+          React.createElement('input', { className:'input mt-1', type:'number', step:'0.0001', value:lng, onChange:e=>setLng(e.target.value) })
+        ),
+        React.createElement('div', null,
+          React.createElement('label', { className:'text-xs text-slate-500' }, 'Tide (m)'),
+          React.createElement('input', { className:'input mt-1', type:'number', step:'0.1', value:tide, onChange:e=>setTide(e.target.value) })
+        ),
+        React.createElement('div', null,
+          React.createElement('label', { className:'text-xs text-slate-500' }, 'Wind (km/h)'),
+          React.createElement('input', { className:'input mt-1', type:'number', step:'1', value:wind, onChange:e=>setWind(e.target.value) })
+        ),
+        React.createElement('div', null,
+          React.createElement('label', { className:'text-xs text-slate-500' }, 'Pollution (index)'),
+          React.createElement('input', { className:'input mt-1', type:'number', step:'1', value:pollution, onChange:e=>setPollution(e.target.value) })
+        ),
+
+        React.createElement('div', { className:'col-span-2 md:col-span-6 flex gap-2 mt-2' },
+          React.createElement('button', { className:'btn-primary', type:'button', onClick: submit }, 'Ingest Reading'),
+          React.createElement('button', { className:'btn', type:'button', onClick: ()=> startMockStream() }, 'Start Mock Stream'),
+          React.createElement('button', { className:'btn', type:'button', onClick: ()=> { if (window.stopMockStream) window.stopMockStream(); } }, 'Stop Mock Stream')
+        )
+      );
+    }
+
+    // Dashboard & App
+    function Dashboard(){
+      const { sensors, alerts } = useStore();
+      const totals = useMemo(()=> ({
+        readings: sensors.length,
+        alerts: alerts.length,
+        last: sensors[sensors.length - 1]
+      }), [sensors, alerts]);
+
+      return React.createElement('div', { className: 'max-w-6xl mx-auto p-4 space-y-4' },
+        React.createElement('div', { className: 'grid grid-cols-1 md:grid-cols-4 gap-4' },
+          React.createElement('div', { className: 'card p-4' }, React.createElement('div', { className:'text-xs text-slate-500' }, 'Total readings'), React.createElement('div', { className:'text-2xl font-semibold' }, totals.readings)),
+          React.createElement('div', { className: 'card p-4' }, React.createElement('div', { className:'text-xs text-slate-500' }, 'Total alerts'), React.createElement('div', { className:'text-2xl font-semibold' }, totals.alerts)),
+          React.createElement('div', { className: 'card p-4' }, React.createElement('div', { className:'text-xs text-slate-500' }, 'Last tide (m)'), React.createElement('div', { className:'text-2xl font-semibold' }, totals.last ? totals.last.tide : '-')),
+          React.createElement('div', { className: 'card p-4' }, React.createElement('div', { className:'text-xs text-slate-500' }, 'Last wind (km/h)'), React.createElement('div', { className:'text-2xl font-semibold' }, totals.last ? totals.last.wind : '-'))
+        ),
+
+        React.createElement(SensorForm, null),
+
+        React.createElement('div', { className: 'grid grid-cols-1 md:grid-cols-3 gap-4' },
+          React.createElement(AlertsPanel, { alerts }),
+          React.createElement('div', { className: 'md:col-span-2' }, React.createElement(ChartsPanel, { sensors }))
+        ),
+
+        React.createElement(MapView, { sensors, alerts })
+      );
+    }
+
+    function App(){
+      useEffect(() => { if (typeof Notification !== 'undefined' && Notification.permission === 'default') Notification.requestPermission(); }, []);
+      return React.createElement(React.Fragment, null,
+        React.createElement(Header, null),
+        React.createElement(Dashboard, null)
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(React.createElement(App));
+
+    // Mock stream
+    let mockTimer = null;
+    function startMockStream(){
+      if (mockTimer) return;
+      const coastalSpots = [
+        { name:'Veraval', coords:[70.37,20.96] },
+        { name:'Diu', coords:[70.99,20.71] },
+        { name:'Porbandar', coords:[69.61,21.64] },
+        { name:'Dwarka', coords:[68.97,22.24] }
+      ];
+      mockTimer = setInterval(()=>{
+        const spot = coastalSpots[Math.floor(Math.random()*coastalSpots.length)];
+        const tide = +(3 + Math.random()*3).toFixed(2);
+        const wind = +(60 + Math.random()*80).toFixed(1);
+        const pollution = +(20 + Math.random()*90).toFixed(0);
+        ingestReading({ location: spot.name, coords: spot.coords, tide, wind, pollution });
+      }, 3000);
+      window.stopMockStream = ()=> { clearInterval(mockTimer); mockTimer = null; };
+    }
+    window.startMockStream = startMockStream;
+
+  })();
+  </script>
+</body>
+</html>
